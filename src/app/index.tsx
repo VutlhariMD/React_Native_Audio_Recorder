@@ -1,19 +1,32 @@
-import {RecordingPresets,requestRecordingPermissionsAsync,setAudioModeAsync,useAudioRecorder,useAudioRecorderState,} from 'expo-audio';
-import { useState } from 'react';
-import { Alert, Button, Text, View } from 'react-native';
+import {
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from 'expo-audio';
+import { useEffect, useState } from 'react';
+import { Alert, Button, FlatList, Pressable, Text, View } from 'react-native';
+import NotePlayer from '../components/NotePlayer'
+import { addNote, loadNotes, noteUri, VoiceNote } from '../storage';
+
+const fmt = (ms: number) => {
+  const s = Math.round(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 export default function Recorder() {
-  //useAudioRecorder creates a recorder
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  //report whether the recorder is recording and for how long
   const state = useAudioRecorderState(recorder, 200);
-  //
-  const [uri, setUri] = useState<string | null>(null);
+  const [notes, setNotes] = useState<VoiceNote[]>([]);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadNotes().then(setNotes);
+  }, []);
 
   const start = async () => {
-    //Shows the "allow microphone popup"
     const perm = await requestRecordingPermissionsAsync();
-    //Request for permission to to record
     if (!perm.granted) {
       Alert.alert('Microphone access is needed to record.');
       return;
@@ -23,23 +36,44 @@ export default function Recorder() {
     recorder.record();
   };
 
-  //This stops  the recording 
   const stopRecording = async () => {
+    const durationMs = state.durationMillis; // read before stopping
     await recorder.stop();
-    //setAudioAsyn turns off the recording functionality
     await setAudioModeAsync({ allowsRecording: false });
-    setUri(recorder.uri);
+    if (recorder.uri && durationMs > 0) {
+      setNotes(await addNote(recorder.uri, durationMs));
+    }
   };
 
   return (
-    <View style={{ flex: 1, justifyContent: 'center', padding: 24, gap: 12 }}>
-      <Text>{state.isRecording ? 'Recording…' : 'Click Record to record'}</Text>
-      <Text>{Math.round(state.durationMillis / 1000)}s</Text>
-      <Button title="Record" onPress={start} />
+    <View style={{ flex: 1, paddingTop: 60, padding: 24 }}>
+      <Text>{state.isRecording ? 'Recording…' : 'Idle'}</Text>
+      <Text>{fmt(state.durationMillis)}</Text>
+      <Button title="Start" onPress={start} />
       <Button title="Pause" onPress={() => recorder.pause()} />
       <Button title="Resume" onPress={() => recorder.record()} />
-      <Button title="Stop" onPress={stopRecording} />
-      <Text>{uri ?? 'No file yet'}</Text>
+      <Button title="Stop and save" onPress={stopRecording} />
+
+      <Text style={{ marginTop: 24, fontWeight: 'bold' }}>Recordings ({notes.length})</Text>
+      <FlatList
+        data={notes}
+        keyExtractor={(n) => n.id}
+        ListEmptyComponent={<Text>No recordings yet.</Text>}
+        renderItem={({ item }) => (
+          <View style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: '#ddd' }}>
+            <Pressable onPress={() => setExpandedId(expandedId === item.id ? null : item.id)}>
+              <Text style={{ fontWeight: '600' }}>{item.name}</Text>
+              <Text>
+                {new Date(item.createdAt).toLocaleDateString()}{' '}
+                {new Date(item.createdAt).toLocaleTimeString()} · {fmt(item.durationMs)}
+              </Text>
+            </Pressable>
+            {expandedId === item.id && (
+              <NotePlayer uri={noteUri(item)} durationMs={item.durationMs} />
+            )}
+          </View>
+        )}
+      />
     </View>
   );
 }

@@ -14,7 +14,6 @@ const DIR = FileSystem.documentDirectory + 'recordings/';
 
 export const noteUri = (note: VoiceNote) => DIR + note.fileName;
 
-// Read all saved notes (newest first)
 export async function loadNotes(): Promise<VoiceNote[]> {
   const raw = await AsyncStorage.getItem(KEY);
   return raw ? JSON.parse(raw) : [];
@@ -24,7 +23,6 @@ async function saveNotes(notes: VoiceNote[]) {
   await AsyncStorage.setItem(KEY, JSON.stringify(notes));
 }
 
-// Move a temporary recording into permanent storage and save its details
 export async function addNote(tempUri: string, durationMs: number): Promise<VoiceNote[]> {
   const info = await FileSystem.getInfoAsync(DIR);
   if (!info.exists) await FileSystem.makeDirectoryAsync(DIR, { intermediates: true });
@@ -41,6 +39,21 @@ export async function addNote(tempUri: string, durationMs: number): Promise<Voic
     durationMs,
   };
   const notes = [note, ...(await loadNotes())];
+  await saveNotes(notes);
+  return notes;
+}
+
+// Change the name of one note
+export async function renameNote(id: string, name: string): Promise<VoiceNote[]> {
+  const notes = (await loadNotes()).map((n) => (n.id === id ? { ...n, name } : n));
+  await saveNotes(notes);
+  return notes;
+}
+
+// Remove the note's details and its audio file
+export async function deleteNote(note: VoiceNote): Promise<VoiceNote[]> {
+  await FileSystem.deleteAsync(DIR + note.fileName, { idempotent: true });
+  const notes = (await loadNotes()).filter((n) => n.id !== note.id);
   await saveNotes(notes);
   return notes;
 }

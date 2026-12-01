@@ -1,134 +1,147 @@
-import {
-  RecordingPresets,
-  requestRecordingPermissionsAsync,
-  setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-} from 'expo-audio';
-import { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, FlatList, Pressable, Text, TextInput, View } from 'react-native';
-import NotePlayer from '../components/NotePlayer'
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useMemo, useState } from 'react';
+import { Alert, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import NoteCard from '../components/NoteCard';
 import RenameModal from '../components/RenameModel'
-import { addNote, deleteNote, loadNotes, noteUri, renameNote, VoiceNote } from '../storage';
+import { useNotes } from '../NotesContext';
+import { VoiceNote } from '../storage';
+import { colors } from '../theme';
 
-const fmt = (ms: number) => {
-  const s = Math.round(ms / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-};
-
-export default function Recorder() {
-  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const state = useAudioRecorderState(recorder, 200);
-  const [notes, setNotes] = useState<VoiceNote[]>([]);
+export default function RecordingsScreen() {
+  const router = useRouter();
+  const { notes, rename, remove } = useNotes();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<VoiceNote | null>(null);
   const [query, setQuery] = useState('');
 
-  useEffect(() => {
-    loadNotes().then(setNotes);
-  }, []);
+  // Close the open player when leaving this screen, so audio stops
+  useFocusEffect(useCallback(() => () => setExpandedId(null), []));
 
-  // Only notes whose name contains the search text (ignoring upper/lower case)
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return q ? notes.filter((n) => n.name.toLowerCase().includes(q)) : notes;
   }, [notes, query]);
 
-  const start = async () => {
-    const perm = await requestRecordingPermissionsAsync();
-    if (!perm.granted) {
-      Alert.alert('Microphone access is needed to record.');
-      return;
-    }
-    await setAudioModeAsync({ playsInSilentMode: true, allowsRecording: true });
-    await recorder.prepareToRecordAsync();
-    recorder.record();
-  };
-
-  const stopRecording = async () => {
-    const durationMs = state.durationMillis; // read before stopping
-    await recorder.stop();
-    await setAudioModeAsync({ allowsRecording: false });
-    if (recorder.uri && durationMs > 0) {
-      setNotes(await addNote(recorder.uri, durationMs));
-    }
-  };
-
   const confirmDelete = (note: VoiceNote) =>
-    Alert.alert('Delete voice note?', `"${note.name}" will be permanently deleted.`, [
+    Alert.alert('Delete recording?', `"${note.name}" will be permanently deleted.`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
           setExpandedId(null);
-          setNotes(await deleteNote(note));
+          await remove(note);
         },
       },
     ]);
 
-  return (
-    <View style={{ flex: 1, paddingTop: 60, padding: 24 }}>
-      <Text>{state.isRecording ? 'Recording…' : 'Idle'}</Text>
-      <Text>{fmt(state.durationMillis)}</Text>
-      <Button title="Start" onPress={start} />
-      <Button title="Pause" onPress={() => recorder.pause()} />
-      <Button title="Resume" onPress={() => recorder.record()} />
-      <Button title="Stop and save" onPress={stopRecording} />
+  // The "..." menu on each card
+  const openMenu = (note: VoiceNote) =>
+    Alert.alert(note.name, undefined, [
+      { text: 'Rename', onPress: () => setRenaming(note) },
+      { text: 'Delete', style: 'destructive', onPress: () => confirmDelete(note) },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
 
-      <Text style={{ marginTop: 24, fontWeight: 'bold' }}>Recordings ({filtered.length})</Text>
-      <TextInput
-        value={query}
-        onChangeText={setQuery}
-        placeholder="Search by name"
-        autoCorrect={false}
-        style={{
-          borderWidth: 1,
-          borderColor: '#ccc',
-          borderRadius: 8,
-          padding: 10,
-          marginVertical: 8,
-        }}
-      />
+  return (
+    <SafeAreaView style={styles.safe} edges={['top']}>
+      <Text style={styles.title}>Recordings</Text>
+
+      <View style={styles.search}>
+        <Ionicons name="search" size={16} color={colors.muted} />
+        <TextInput
+          style={styles.searchInput}
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search by name"
+          placeholderTextColor={colors.muted}
+          autoCorrect={false}
+        />
+        {query.length > 0 && (
+          <Pressable onPress={() => setQuery('')} hitSlop={10}>
+            <Ionicons name="close-circle" size={16} color={colors.muted} />
+          </Pressable>
+        )}
+      </View>
 
       <FlatList
         data={filtered}
         keyExtractor={(n) => n.id}
         keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ paddingBottom: 120 }}
         ListEmptyComponent={
-          <Text>{query ? 'No recordings match your search.' : 'No recordings yet.'}</Text>
+          <View style={styles.empty}>
+            <Ionicons name={query ? 'search-outline' : 'mic-outline'} size={52} color={colors.waveIdle} />
+            <Text style={styles.emptyTitle}>{query ? 'No matches' : 'No recordings yet'}</Text>
+            <Text style={styles.emptySub}>
+              {query ? 'Try a different name.' : 'Tap Record to make your first one.'}
+            </Text>
+          </View>
         }
         renderItem={({ item }) => (
-          <View style={{ paddingVertical: 10, borderBottomWidth: 1, borderColor: '#ddd' }}>
-            <Pressable onPress={() => setExpandedId(expandedId === item.id ? null : item.id)}>
-              <Text style={{ fontWeight: '600' }}>{item.name}</Text>
-              <Text>
-                {new Date(item.createdAt).toLocaleDateString()}{' '}
-                {new Date(item.createdAt).toLocaleTimeString()} · {fmt(item.durationMs)}
-              </Text>
-            </Pressable>
-            {expandedId === item.id && (
-              <>
-                <NotePlayer uri={noteUri(item)} durationMs={item.durationMs} />
-                <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
-                  <Button title="Rename" onPress={() => setRenaming(item)} />
-                  <Button title="Delete" color="#F43F5E" onPress={() => confirmDelete(item)} />
-                </View>
-              </>
-            )}
-          </View>
+          <NoteCard
+            note={item}
+            expanded={expandedId === item.id}
+            onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
+            onMenu={() => openMenu(item)}
+            onDelete={() => confirmDelete(item)}
+          />
         )}
       />
+
+      <Pressable style={styles.recordBtn} onPress={() => router.push('/record')}>
+        <Ionicons name="mic-outline" size={20} color="#fff" />
+        <Text style={styles.recordText}>Record</Text>
+      </Pressable>
 
       <RenameModal
         visible={!!renaming}
         initial={renaming?.name ?? ''}
         onCancel={() => setRenaming(null)}
         onSave={async (name) => {
-          if (renaming) setNotes(await renameNote(renaming.id, name));
+          if (renaming) await rename(renaming.id, name);
           setRenaming(null);
         }}
       />
-    </View>
+    </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: colors.bg, paddingHorizontal: 20 },
+  title: { color: colors.text, fontSize: 20, fontWeight: '600', textAlign: 'center', marginTop: 16 },
+  search: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.card,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    marginTop: 18,
+    marginBottom: 14,
+  },
+  searchInput: { flex: 1, color: colors.text, fontSize: 14, paddingVertical: 11 },
+  empty: { alignItems: 'center', marginTop: 70, paddingHorizontal: 30 },
+  emptyTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: 14 },
+  emptySub: { color: colors.muted, textAlign: 'center', marginTop: 6 },
+  recordBtn: {
+    position: 'absolute',
+    bottom: 28,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.primary,
+    paddingHorizontal: 26,
+    height: 46,
+    borderRadius: 23,
+    elevation: 8,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
+  },
+  recordText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+});

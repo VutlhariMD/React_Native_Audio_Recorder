@@ -7,6 +7,7 @@ export type VoiceNote = {
   fileName: string; // file name only, the full path is rebuilt at runtime
   createdAt: number;
   durationMs: number;
+  waveform?: number[]; // loudness bars captured while recording
 };
 
 const KEY = 'voice-journal:notes';
@@ -23,7 +24,11 @@ async function saveNotes(notes: VoiceNote[]) {
   await AsyncStorage.setItem(KEY, JSON.stringify(notes));
 }
 
-export async function addNote(tempUri: string, durationMs: number): Promise<VoiceNote[]> {
+export async function addNote(
+  tempUri: string,
+  durationMs: number,
+  waveform: number[]
+): Promise<VoiceNote[]> {
   const info = await FileSystem.getInfoAsync(DIR);
   if (!info.exists) await FileSystem.makeDirectoryAsync(DIR, { intermediates: true });
 
@@ -31,26 +36,26 @@ export async function addNote(tempUri: string, durationMs: number): Promise<Voic
   const fileName = `${createdAt}.m4a`;
   await FileSystem.copyAsync({ from: tempUri, to: DIR + fileName });
 
+  const existing = await loadNotes();
   const note: VoiceNote = {
     id: String(createdAt),
-    name: `Voice note ${new Date(createdAt).toLocaleDateString()}`,
+    name: `Recording ${existing.length + 1}`,
     fileName,
     createdAt,
     durationMs,
+    waveform,
   };
-  const notes = [note, ...(await loadNotes())];
+  const notes = [note, ...existing];
   await saveNotes(notes);
   return notes;
 }
 
-// Change the name of one note
 export async function renameNote(id: string, name: string): Promise<VoiceNote[]> {
   const notes = (await loadNotes()).map((n) => (n.id === id ? { ...n, name } : n));
   await saveNotes(notes);
   return notes;
 }
 
-// Remove the note's details and its audio file
 export async function deleteNote(note: VoiceNote): Promise<VoiceNote[]> {
   await FileSystem.deleteAsync(DIR + note.fileName, { idempotent: true });
   const notes = (await loadNotes()).filter((n) => n.id !== note.id);
